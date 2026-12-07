@@ -70,10 +70,11 @@ behave exactly as they do on a phone.
 | `setup.ps1` | One-time bootstrap: SDK tools, system image, AVD, Python deps, builds the APK. |
 | `launch.ps1` | Starts (or reuses) the emulator, sets the ADB reverse tunnel, launches the relay app, starts the host. |
 | `stop.ps1` | Cleanly stops the host, relay, reverse tunnel, and emulator. |
+| `restart.ps1` | Runs `stop.ps1`, waits for it, then `launch.ps1`. Started by the tray's **Restart GboardIME**. |
 | `setup-gpu-boost.ps1` | Optional NVIDIA smart GPU boost: raises the GPU clock only while the keyboard is showing. `-Remove` undoes it. |
 
 `launch.ps1` and `stop.ps1` are wired to **Start GboardIME** / **Quit GboardIME** Start-menu
-shortcuts.
+shortcuts. The tray's **Quit** and **Restart GboardIME** run the same scripts the same way.
 
 ## Requirements
 

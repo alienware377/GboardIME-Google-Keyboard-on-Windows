@@ -2673,6 +2673,61 @@ def _make_icon_image():
     d.text((10, 18), "KB", fill="white")
     return img
 
+# The tray's Quit and Restart run the same scripts, the same way, as the Start-menu
+# shortcuts "Quit GboardIME" and "Start GboardIME": hidden powershell, -File <script>,
+# working folder = the folder this host runs from (the git checkout, or
+# %LOCALAPPDATA%\Programs\GboardIME for an installed copy).
+def _app_root():
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+def _script_command(name, root=None):
+    """(argv, working folder) for one of the root scripts, as the shortcuts run it."""
+    root = root or _app_root()
+    ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                      "WindowsPowerShell", "v1.0", "powershell.exe")
+    return ([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", os.path.join(root, name)], root)
+
+def _run_script_detached(name):
+    """Start a root script fully detached: no window, own process group, outside our job
+    when Windows allows it, so it survives this process being killed (stop.ps1 kills us).
+    Returns True once it was started."""
+    argv, cwd = _script_command(name)
+    if not os.path.isfile(argv[-1]):
+        log(f"[tray] {name} not found at {argv[-1]}")
+        return False
+    base = (getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_DEFAULT_ERROR_MODE", 0))
+    err = None
+    for extra in (getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), 0):
+        try:
+            subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True, creationflags=base | extra)
+            log(f"[tray] started {name}")
+            return True
+        except OSError as e:
+            err = e
+    log(f"[tray] could not start {name}: {err}")
+    return False
+
+def _leave_via_script(icon, name):
+    """Hand over to stop.ps1 or restart.ps1, which kill this process themselves. The
+    tray icon is hidden at once so no ghost icon lingers, but the process is NOT ended
+    here: stop.ps1 first stands the watchdog down, and a host that exited a second
+    earlier would just be restarted by it. If the script could not start, fall back to
+    simply exiting (the watchdog then restarts the host)."""
+    if not _run_script_detached(name):
+        icon.stop(); os._exit(0)
+    try:
+        icon.visible = False
+    except Exception:
+        pass
+    def _backstop():
+        time.sleep(45)
+        os._exit(0)                 # the script never got to us; do not linger without an icon
+    threading.Thread(target=_backstop, daemon=True).start()
+
 def run_tray():
     def on_toggle(icon, item):  toggle_emulator()
     # Docking is also how you UNDO a manual drag: it forgets the remembered position,
@@ -2681,11 +2736,12 @@ def run_tray():
     def on_look(icon, item):
         if look is not None:
             look.open_window()
-    # Off the tray thread: a slow adb must never freeze the menu.
-    def on_adb(icon, item):     threading.Thread(target=setup_adb_reverse, daemon=True).start()
     def on_quit(icon, item):
         _gpu_set(False)         # never leave the GPU clock floor locked behind us
-        icon.stop(); os._exit(0)
+        _leave_via_script(icon, "stop.ps1")
+    def on_restart(icon, item):
+        _gpu_set(False)
+        _leave_via_script(icon, "restart.ps1")
 
     def on_auto(icon, item):
         global _auto_mode
@@ -2740,8 +2796,8 @@ def run_tray():
             pystray.MenuItem("Window look...", on_look,
                              enabled=lambda item: look is not None),
             pystray.MenuItem("Screen height (restarts emulator)", height_menu),
-            pystray.MenuItem("Re-apply ADB reverse",          on_adb),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Restart GboardIME",              on_restart),
             pystray.MenuItem("Quit",                           on_quit),
         ),
     )
