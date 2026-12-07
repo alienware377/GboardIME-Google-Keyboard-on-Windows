@@ -174,9 +174,10 @@ colour, and a key size. The editor button itself can be switched off there too.
 Tray menu, **Window look...**: how the keyboard window is drawn. Changes apply as you move
 them and are remembered.
 
-- **Transparency:** one slider for the whole window (keyboard, extra keys and bars) and one each
-  for the bars, the keyboard itself and the extra keys. A part shows at the whole-window value
-  times its own, and never below 20%, so it cannot disappear.
+- **Transparency:** one slider for the bars and extra keys together, and one each for the bars
+  and the extra keys. A part shows at the whole-window value times its own, and never below
+  20%, so it cannot disappear. The keyboard itself always stays solid: Windows accepts a
+  transparency setting for the emulator window but the picture does not change.
 - **Bars:** the top and bottom edge each get their own style, **Full bar**, **Tab** (a small
   handle in the middle with the grip and the minimize button; the rest of the edge stays
   click-through) or **Off**, and their own thickness. Dragging a bar or tab moves the keyboard.
