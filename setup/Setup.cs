@@ -145,6 +145,7 @@ internal static class Setup
         Console.ResetColor();
         Console.WriteLine();
         Console.WriteLine("Press any key to close.");
-        Console.ReadKey();
+        // No keyboard when the in-app updater runs this with its input closed.
+        if (!Console.IsInputRedirected) Console.ReadKey();
     }
 }
