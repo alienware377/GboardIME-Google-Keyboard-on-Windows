@@ -175,6 +175,22 @@ if ($gmsAny -and -not $gmsHere) {
 # The Pixel Launcher stays installed because it provides Recents.
 & $ADB -s $serial shell "cmd package set-home-activity com.gboardrelay/.HomeActivity" 2>$null | Out-Null
 
+# 3f. Quiet, idle guest: no open Wi-Fi or screen lock notices, no Wi-Fi, Bluetooth or
+# location radios, no accelerometer polling for rotation, and Android System
+# Intelligence and the file picker off (nothing here uses them). All of these stick
+# across reboots; repeating them is cheap and repairs a reset device.
+$tidy = "settings put global wifi_networks_available_notification_on 0; " +
+        "device_config put privacy safety_center_notifications_enabled false; " +
+        "settings put system accelerometer_rotation 0; " +
+        "settings put secure show_rotation_suggestions 0; " +
+        "settings put secure location_mode 0; " +
+        "settings put global wifi_scan_always_enabled 0; " +
+        "svc wifi disable; svc bluetooth disable; " +
+        "pm disable-user --user 0 com.google.android.as; " +
+        "pm disable-user --user 0 com.google.android.as.oss; " +
+        "pm disable-user --user 0 com.google.android.documentsui"
+& $ADB -s $serial shell $tidy 2>$null | Out-Null
+
 # 4. Kill any existing Windows host so we start clean -------------------------
 Get-CimInstance Win32_Process -Filter "Name='python.exe'"  | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
