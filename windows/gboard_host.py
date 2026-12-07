@@ -421,6 +421,13 @@ def _emu_z():
     the extra key overlays that sit on top of it, or plain HWND_TOPMOST when none show.
     Using HWND_TOPMOST every time briefly put the emulator over the top row and the
     editor button (every second, and on every drag step): they flashed."""
+    if look is not None:
+        try:
+            a = look.z_anchor()          # the see-through overlay is the lowest thing above it
+            if a:
+                return ctypes.c_void_p(a)
+        except Exception:
+            pass
     if extras is not None:
         try:
             a = extras.z_anchor()
@@ -608,7 +615,8 @@ def _keyboard_watchdog():
             # so nothing can lift a row in between (see extras.request_repin).
             extras.request_repin()
         else:
-            _SetWindowPos(hwnd, ctypes.c_void_p(HWND_TOPMOST), 0, 0, 0, 0,
+            # Plain topmost, or straight under the see-through overlay when one is up.
+            _SetWindowPos(hwnd, _emu_z(), 0, 0, 0, 0,
                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         # Re-assert the crop region — Qt clears it whenever it rebuilds its surface.
         if _crop_active:
@@ -2919,6 +2927,7 @@ if __name__ == "__main__":
                 "bottom_rows_px": lambda scale: extras.bottom_offset(scale) if extras else 0,
                 "touch_friendly": extras.touch_friendly if extras else None,
                 "keyboard_rect": extras.keyboard_rect if extras else (lambda: None),
+                "extra_windows": (lambda: list(extras._bar_hwnds)) if extras else (lambda: []),
                 "icon_path": extras.ICON_PATH if extras else None,
             })
         except Exception as e:
@@ -2939,6 +2948,7 @@ if __name__ == "__main__":
                 "run_adb": run_adb,
                 "reposition": _request_reposition,
                 "alpha": look.alpha if look else (lambda part: 1.0),
+                "emu_anchor": look.z_anchor if look else (lambda: None),
                 "top_px": look.top_px if look else (lambda scale: max(22, int(round(18 * scale)))),
             })
         except Exception as e:

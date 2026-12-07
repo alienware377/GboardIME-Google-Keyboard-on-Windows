@@ -174,10 +174,16 @@ colour, and a key size. The editor button itself can be switched off there too.
 Tray menu, **Window look...**: how the keyboard window is drawn. Changes apply as you move
 them and are remembered.
 
-- **Transparency:** one slider for the bars and extra keys together, and one each for the bars
-  and the extra keys. A part shows at the whole-window value times its own, and never below
-  20%, so it cannot disappear. The keyboard itself always stays solid: Windows accepts a
-  transparency setting for the emulator window but the picture does not change.
+- **Transparency:** one slider for the whole window (keyboard, extra keys and bars) and one each
+  for the bars, the keyboard itself and the extra keys. A part shows at the whole-window value
+  times its own, and never below 20%, so it cannot disappear.
+  The keyboard (the emulator window) cannot really be made transparent: Windows takes the
+  setting but nothing changes on screen. So when the keyboard is below 100%, GboardIME lays a
+  click-through overlay over it that shows a live copy of what is behind the keyboard (made with
+  the Windows Magnification API, leaving out the keyboard, the bars and the extra keys). Taps
+  and glides go straight through it to the keyboard. **See-through refresh rate** (1 to 20 per
+  second, default 5) sets how often that copy is redrawn: higher looks smoother behind a moving
+  picture but uses a little more CPU and GPU. At 100% the overlay does not exist.
 - **Bars:** the top and bottom edge each get their own style, **Full bar**, **Tab** (a small
   handle in the middle with the grip and the minimize button; the rest of the edge stays
   click-through) or **Off**, and their own thickness. Dragging a bar or tab moves the keyboard.
