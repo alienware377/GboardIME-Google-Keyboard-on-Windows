@@ -173,6 +173,21 @@ if (Test-Path $cfg) {
         "hw.ramSize"              = "2048"
         "disk.dataPartition.size" = "6G"
         "PlayStore.enabled"       = "no"
+        # Simulated sensors and GPS: nothing here uses them, and the guest's sensor
+        # service was the biggest single CPU user at idle (about a third of the idle load).
+        "hw.accelerometer"                       = "no"
+        "hw.accelerometer_uncalibrated"          = "no"
+        "hw.gps"                                 = "no"
+        "hw.gyroscope"                           = "no"
+        "hw.sensors.gyroscope_uncalibrated"      = "no"
+        "hw.sensors.humidity"                    = "no"
+        "hw.sensors.light"                       = "no"
+        "hw.sensors.magnetic_field"              = "no"
+        "hw.sensors.magnetic_field_uncalibrated" = "no"
+        "hw.sensors.orientation"                 = "no"
+        "hw.sensors.pressure"                    = "no"
+        "hw.sensors.proximity"                   = "no"
+        "hw.sensors.temperature"                 = "no"
     }
     $lines = Get-Content $cfg
     foreach ($k in $desired.Keys) {
