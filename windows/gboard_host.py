@@ -102,6 +102,13 @@ except Exception as _e:
     extras = None
     log(f"[extras] not loaded: {_e}")
 
+# Update checks (tray items, quiet daily check, update window). The host runs without them.
+try:
+    import updater
+except Exception as _e:
+    updater = None
+    log(f"[update] not loaded: {_e}")
+
 def _extras_handle(kind, arg):
     """Let sticky modifiers (Ctrl/Alt/Shift/Win/Fn on the extra rows) apply to a key
     typed on Gboard. Returns True if extras handled it, False to inject normally."""
@@ -2933,6 +2940,7 @@ def run_tray():
                              enabled=lambda item: extras is not None),
             pystray.MenuItem("Screen height (restarts emulator)", height_menu),
             pystray.MenuItem("Re-apply ADB reverse",          on_adb),
+            *(updater.tray_items(pystray) if updater else ()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit",                           on_quit),
         ),
@@ -3001,6 +3009,10 @@ if __name__ == "__main__":
         except Exception as e:
             log(f"[extras] init failed: {e}")
             extras = None
+
+    # 0c. Update checker (waits a minute before its first look, never blocks the host)
+    if updater is not None:
+        updater.start({"log": log, "settings_load": _settings_load, "settings_set": _settings_set})
 
     # 1. Start TCP server
     t_srv = threading.Thread(target=server_thread, daemon=True)
