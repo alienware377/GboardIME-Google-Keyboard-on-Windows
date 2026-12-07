@@ -194,7 +194,7 @@ def button_width(h):
 
 
 # ── Emulator transparency ────────────────────────────────────────────────────
-_emu_state = {"ok": None, "ours": set()}     # ok: None unknown, True works, False failed
+_emu_state = {"ok": None, "failed": set()}   # ok: None unknown, True works, False refused
 
 
 def emulator_alpha_ok():
@@ -226,6 +226,8 @@ def apply_emulator_alpha(hwnd):
                 u32.RedrawWindow(hwnd, None, None, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN)
                 log("emulator opaque again")
             return
+        if hwnd in _emu_state["failed"]:
+            return                          # this window refused once; do not try every second
         if not layered:
             _SetWL(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED)
         if not layered or cur_a.value != want:
@@ -233,10 +235,15 @@ def apply_emulator_alpha(hwnd):
                 if _emu_state["ok"] is not True:
                     log(f"emulator alpha set to {want}/255")
                 _emu_state["ok"] = True
-                _emu_state["ours"].add(hwnd)
             else:
+                err = ctypes.get_last_error()
+                if not layered:
+                    # A layered window draws nothing until its attributes are set, so a
+                    # refused call must not leave the style behind: that would blank the keyboard.
+                    _SetWL(hwnd, GWL_EXSTYLE, ex)
+                _emu_state["failed"].add(hwnd)
                 _emu_state["ok"] = False
-                log(f"SetLayeredWindowAttributes failed (error {ctypes.get_last_error()})", every=60)
+                log(f"SetLayeredWindowAttributes refused (error {err}); emulator stays opaque")
     except Exception as e:
         log(f"emulator alpha: {e}", every=60)
 
@@ -774,10 +781,16 @@ class LookWindow:
             "Use the tray icon or Ctrl+Alt+K to show or hide it, and 'Dock to bottom-right' "
             "in the tray menu to bring it back to the corner."
             if c["top"] == "off" and c["bottom"] == "off" else ""))
+        self._refresh_emu()
+
+    def _refresh_emu(self):
+        """Tell the user if Windows refused to make the keyboard window transparent."""
+        if not self.alive():
+            return
         ok = emulator_alpha_ok()
         self._note(self.emu_note, self.emu_after, (
-            "Windows would not make the keyboard window transparent, so this slider has no "
-            "effect." if ok is False else ""))
+            "Windows would not make the keyboard window transparent, so it stays solid. "
+            "The other sliders still work." if ok is False else ""))
         self.sliders["emu"].set_enabled(ok is not False)
 
     def _note(self, label, after, text):
@@ -798,6 +811,8 @@ class LookWindow:
         self._show_value(key, v)
         update(**{key: v})
         self._flush_soon(delay=600)
+        if key in ("all", "emu"):
+            self.win.after(450, self._refresh_emu)     # by then the keyboard window has answered
 
     def _on_style(self, key, st):
         update(**{key: st})
