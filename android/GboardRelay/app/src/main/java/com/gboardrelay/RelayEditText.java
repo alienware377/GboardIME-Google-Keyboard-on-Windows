@@ -413,7 +413,9 @@ public class RelayEditText extends EditText {
     /** Emit typed text, converting embedded newlines to KEY:ENTER. */
     private void sendText(CharSequence cs) {
         if (cs == null || cs.length() == 0) return;
-        String[] parts = cs.toString().split("\n", -1);
+        String all = cs.toString();
+        if (all.indexOf('\n') < 0) { send("TEXT:" + all); return; }   // the usual case
+        String[] parts = all.split("\n", -1);
         for (int i = 0; i < parts.length; i++) {
             if (!parts[i].isEmpty()) send("TEXT:" + parts[i]);
             if (i < parts.length - 1) send("KEY:ENTER");

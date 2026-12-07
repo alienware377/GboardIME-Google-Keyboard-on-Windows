@@ -42,8 +42,6 @@ public class MainActivity extends Activity {
     private static final int SILENCE_TIMEOUT_MS = 15000;   // host PINGs every 5 s
 
     private RelayEditText inputField;
-    private TextView statusText;
-    private TextView titleText;
     private Handler mainHandler;
     private ExecutorService ioExecutor;
     /** Single-threaded so wire commands are written in the EXACT order they're
@@ -53,6 +51,7 @@ public class MainActivity extends Activity {
 
     private volatile PrintWriter socketOut;
     private volatile Socket activeSocket;
+    private volatile boolean linkUp;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,8 +71,6 @@ public class MainActivity extends Activity {
         hideSystemBars();   // after setContentView: needs the decor view / insets controller
 
         inputField = findViewById(R.id.input_field);
-        statusText = findViewById(R.id.status_text);
-        titleText  = findViewById(R.id.title_text);
         TextView exitKioskBtn = findViewById(R.id.exit_kiosk_btn);
         exitKioskBtn.setOnClickListener(v -> toggleKiosk(exitKioskBtn));
         // Restore the dimmed look after a recreation (see kioskActive) so the button
@@ -260,7 +257,6 @@ public class MainActivity extends Activity {
     private void connectLoop() {
         ioExecutor.submit(() -> {
             while (!Thread.currentThread().isInterrupted()) {
-                setStatus("Connecting to Windows host...", false);
                 Socket s = new Socket();
                 try {
                     s.connect(new InetSocketAddress(HOST_ADDR, HOST_PORT), CONNECT_TIMEOUT_MS);
@@ -272,7 +268,7 @@ public class MainActivity extends Activity {
                     s.setSoTimeout(SILENCE_TIMEOUT_MS);
                     activeSocket = s;
                     socketOut = new PrintWriter(s.getOutputStream(), true);
-                    setStatus("Connected ✓  —  type to send to Windows", true);
+                    noteConnection(true);
 
                     // Read ACK / server messages (optional, keeps socket alive)
                     BufferedReader reader = new BufferedReader(
@@ -297,7 +293,7 @@ public class MainActivity extends Activity {
                 try { s.close(); } catch (Exception ignored) {}
                 socketOut = null;
                 activeSocket = null;
-                setStatus("Disconnected — retrying...", false);
+                noteConnection(false);
                 try { Thread.sleep(2000); } catch (InterruptedException ie) { break; }
             }
         });
@@ -305,7 +301,7 @@ public class MainActivity extends Activity {
 
     private void sendCmd(final String cmd) {
         // Serialize on a single thread so commands keep their submission order.
-        sendExecutor.submit(() -> {
+        sendExecutor.execute(() -> {
             PrintWriter out = socketOut;
             if (out != null) {
                 try { out.println(cmd); }
@@ -354,11 +350,12 @@ public class MainActivity extends Activity {
 
     // ── UI helpers ───────────────────────────────────────────────────────────
 
-    private void setStatus(String msg, boolean ok) {
-        mainHandler.post(() -> {
-            statusText.setText(msg);
-            statusText.setTextColor(ok ? 0xFF4CAF50 : 0xFFFF8A65);
-        });
+    /** Logs link changes only, so a host that stays down does not cost a log line
+     *  or a UI pass on every retry. */
+    private void noteConnection(boolean up) {
+        if (up == linkUp) return;
+        linkUp = up;
+        android.util.Log.d("RELAYNET", up ? "connected" : "disconnected");
     }
 
     private void showKeyboard() {
