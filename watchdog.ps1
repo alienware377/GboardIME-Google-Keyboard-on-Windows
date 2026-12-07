@@ -42,6 +42,19 @@ function WLog($m){
 . "$ROOT\windows\find-python.ps1"
 
 function Host-Alive {
+    # The host holds a named mutex for as long as it runs (single-instance guard), so
+    # opening it answers in microseconds. Listing every process with its command line
+    # through WMI, which this used to do every 5 s, keeps a WMI provider busy as well.
+    $m = $null
+    try {
+        if ([System.Threading.Mutex]::TryOpenExisting("Global\GboardIMEHost", [ref]$m)) {
+            $m.Dispose()
+            return $true
+        }
+    } catch [System.UnauthorizedAccessException] {
+        return $true     # it exists, it just belongs to a process with other rights
+    } catch {}
+    # No mutex: look at the processes before anything gets relaunched.
     $procs = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
              Where-Object { $_.CommandLine -like '*gboard_host*' }
     return [bool]$procs
@@ -101,10 +114,18 @@ function Tunnel-Present {
 # relay retries forever and the keyboard is dead with every process looking healthy.
 function Relay-Connected {
     try {
-        $c = Get-NetTCPConnection -LocalPort $HOST_PORT -State Established -ErrorAction SilentlyContinue |
-             Where-Object { $_.LocalAddress -eq '127.0.0.1' }
-        return [bool]$c
+        # The .NET TCP table is one call; Get-NetTCPConnection goes through CIM.
+        foreach ($c in [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections()) {
+            if ($c.LocalEndPoint.Port -eq $HOST_PORT -and $c.State -eq 'Established' -and
+                $c.LocalEndPoint.Address.ToString() -eq '127.0.0.1') { return $true }
+        }
+        return $false
     } catch {
+        try {
+            $c = Get-NetTCPConnection -LocalPort $HOST_PORT -State Established -ErrorAction SilentlyContinue |
+                 Where-Object { $_.LocalAddress -eq '127.0.0.1' }
+            return [bool]$c
+        } catch {}
         # Fall back to netstat parsing if the cmdlet is unavailable.
         $out = netstat -ano 2>$null | Select-String ":$HOST_PORT\s" | Select-String 'ESTABLISHED'
         return [bool]$out
