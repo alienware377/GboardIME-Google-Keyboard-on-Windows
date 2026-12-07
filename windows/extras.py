@@ -1032,6 +1032,9 @@ def _set_alpha(win, cache):
         try:
             win.attributes("-alpha", a)
             cache["a"] = a
+            # Tk rewrites the extended style when -alpha changes and drops the
+            # tool-window and no-activate bits, which gave the bars a taskbar button.
+            _stamp(win)
         except Exception as e:
             log(f"alpha: {e}")
 

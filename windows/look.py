@@ -287,6 +287,9 @@ def set_tk_alpha(win, a, cache):
         try:
             win.attributes("-alpha", a)
             cache["a"] = a
+            # Tk rewrites the extended style when -alpha changes and drops the
+            # tool-window and no-activate bits (a taskbar button appears).
+            _stamp(win)
         except Exception as e:
             log(f"tk alpha: {e}", every=60)
 
