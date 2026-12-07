@@ -1615,6 +1615,7 @@ class _Manager:
 
     # -- main loop -----------------------------------------------------------
     def _tick(self):
+        visible = False
         try:
             self._drain()
             if self.bar_cfg_version != CONFIG.version:
@@ -1633,7 +1634,9 @@ class _Manager:
                     self.banner.hide()
         except Exception as e:
             log(f"tick: {e}")
-        self.root.after(50, self._tick)
+        # Half the pace while the keyboard is hidden: the bars only have to follow it
+        # on screen, and nothing moves in the meantime.
+        self.root.after(50 if visible else 100, self._tick)
 
     def _place_all(self, h):
         self.scale = API["window_scale"](h) or self.scale

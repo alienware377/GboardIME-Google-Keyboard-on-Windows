@@ -530,10 +530,12 @@ class _Controller:
         self.bottom.place(wr, scale)
 
     def sync(self):
+        visible = False
         try:
             self._drain()
             h = self.emu()
-            if h and API["is_emu_shown"](h):
+            visible = bool(h and API["is_emu_shown"](h))
+            if visible:
                 self.scale = API["window_scale"](h) or self.scale
                 wr = wt.RECT()
                 u32.GetWindowRect(ctypes.c_void_p(h), ctypes.byref(wr))
@@ -546,7 +548,7 @@ class _Controller:
                 self.shown = False
         except Exception as e:
             log(f"sync error: {e}", every=30)
-        self.root.after(120, self.sync)
+        self.root.after(120 if visible else 200, self.sync)
 
     def _drain(self):
         while True:
