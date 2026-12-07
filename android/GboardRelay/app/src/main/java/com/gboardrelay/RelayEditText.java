@@ -141,6 +141,11 @@ public class RelayEditText extends EditText {
     public RelayEditText(Context c, AttributeSet a, int d) { super(c, a, d); init(); }
 
     private void init() {
+        // The caret blink redraws this view twice a second for as long as it has
+        // focus, which is the only thing the relay does while idle. Gboard works on
+        // the text and selection state, never on how the caret is drawn, and the
+        // selection highlight is drawn either way.
+        setCursorVisible(false);
         prevText = getText() != null ? getText().toString() : "";
         addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
