@@ -1,4 +1,4 @@
-"""Generate the GboardIME app icon (Android launcher + Windows .ico).
+"""Generate the GboardIME app icon (Windows .ico and preview PNG).
 
 A chunky, friendly keyboard on the Gboard purple->pink gradient used by the
 relay's theme. Drawn at 1024px and downscaled, so every size stays crisp.
@@ -58,7 +58,7 @@ def draw_keyboard(draw):
     draw.rounded_rectangle([ex, y, ex + 166, y + h], radius=h // 2, fill=ACCENT)
 
 def build(radius):
-    """Full icon with the given corner radius (Android likes smaller; ico rounder)."""
+    """Full icon with the given corner radius."""
     grad = vertical_gradient(S, TOP, BOTTOM).convert("RGBA")
     icon = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     icon.paste(grad, (0, 0), rounded_mask(S, radius))
@@ -66,15 +66,9 @@ def build(radius):
     draw_keyboard(d)
     return icon
 
-# ── Android launcher PNGs (legacy icon, all densities) ───────────────────────
-android = build(radius=200)
-res = os.path.join(ROOT, "android", "GboardRelay", "app", "src", "main", "res")
-for dpi, px in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
-                ("xxhdpi", 144), ("xxxhdpi", 192)):
-    d = os.path.join(res, f"mipmap-{dpi}")
-    os.makedirs(d, exist_ok=True)
-    android.resize((px, px), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
-    print(f"  mipmap-{dpi}/ic_launcher.png ({px}px)")
+# The Android launcher icon is a vector drawable now
+# (android/GboardRelay/app/src/main/res/mipmap-anydpi/ic_launcher.xml) that draws
+# the same artwork, so there are no launcher PNGs to generate.
 
 # ── Windows: preview PNG + multi-size .ico ────────────────────────────────────
 win = build(radius=230)
