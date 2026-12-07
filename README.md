@@ -64,6 +64,8 @@ behave exactly as they do on a phone.
 | `windows/gboard_host.py` | The Windows host. Receives commands and replays them via `SendInput`; system-tray icon; draggable custom title bar docked to the emulator window. |
 | `windows/extras.py` | Extra key rows and columns around the keyboard (Ctrl, Alt, Shift, Win, Fn, arrows, F-keys, cut/copy/paste, custom shortcuts), themed to match Gboard. |
 | `windows/extras_builder.py` | The drag and drop editor for the extra keys. |
+| `windows/updater.py` | Update check (tray: Check for updates), the update window, and the in-place install. |
+| `VERSION` | The installed version, read by the update check. |
 | `windows/GboardRelay.apk` | Pre-built debug APK of the relay app. |
 | `windows/debloat_removed_packages.txt` | The ~70 packages removed from the AVD to cut background load, with restore instructions. |
 | `setup.ps1` | One-time bootstrap: SDK tools, system image, AVD, Python deps, builds the APK. |
@@ -130,6 +132,14 @@ lands in the focused Windows app.
 ```powershell
 .\stop.ps1          # or the "Quit GboardIME" Start-menu shortcut
 ```
+
+## Updates
+
+About a minute after it starts, and then once a day, GboardIME looks at the latest GitHub
+release. If a newer version is out, a small window lists what is new and can download and install
+it in place. Your settings and the emulator are kept. **Check for updates** in the tray menu looks
+right away, and **Check for updates automatically** turns the daily check off. A copy running from a
+git checkout is never overwritten; the window just tells you to pull.
 
 ## Extra keys
 
