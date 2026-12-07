@@ -26,15 +26,14 @@
             </intent-filter>
         </activity>
 
-        <!-- Optional bare home screen, shipped disabled: with it enabled and no home
-             app picked, pressing Home opens the "choose a home app" dialog. Switch on
-             (needs root, the shell may not change this component):
-               pm enable com.gboardrelay/.HomeActivity
+        <!-- Bare home screen in place of the Pixel Launcher (which keeps running only
+             to provide Recents). launch.ps1 makes it the default with
                cmd package set-home-activity com.gboardrelay/.HomeActivity
+             so Home never shows the "choose a home app" dialog. The component cannot
+             be switched off with pm: a device owner's package is protected.
              Its own task affinity keeps it out of the relay's task. -->
         <activity
             android:name=".HomeActivity"
-            android:enabled="false"
             android:exported="true"
             android:label="@string/home_label"
             android:launchMode="singleTask"

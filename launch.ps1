@@ -171,6 +171,10 @@ if ($gmsAny -and -not $gmsHere) {
 # nothing reads. Stop it; init starts it again on every boot. Fails quietly without su.
 & $ADB -s $serial shell "su 0 setprop ctl.stop goldfish-logcat" 2>$null | Out-Null
 
+# 3e. Home is the relay's bare app grid, not the Pixel Launcher with its search bar.
+# The Pixel Launcher stays installed because it provides Recents.
+& $ADB -s $serial shell "cmd package set-home-activity com.gboardrelay/.HomeActivity" 2>$null | Out-Null
+
 # 4. Kill any existing Windows host so we start clean -------------------------
 Get-CimInstance Win32_Process -Filter "Name='python.exe'"  | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
