@@ -784,7 +784,7 @@ class LookWindow:
         self._refresh_emu()
 
     def _refresh_emu(self):
-        """Tell the user if Windows refused to make the keyboard window transparent."""
+        """Say so in the window if Windows refused to make the keyboard transparent."""
         if not self.alive():
             return
         ok = emulator_alpha_ok()
