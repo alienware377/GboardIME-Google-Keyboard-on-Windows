@@ -65,6 +65,7 @@ behave exactly as they do on a phone.
 | `windows/extras.py` | Extra key rows and columns around the keyboard (Ctrl, Alt, Shift, Win, Fn, arrows, F-keys, cut/copy/paste, custom shortcuts), themed to match Gboard. |
 | `windows/extras_builder.py` | The drag and drop editor for the extra keys. |
 | `windows/look.py` | The bars on the keyboard's top and bottom edges (full bar, small tab or off) and the **Window look...** settings: transparency and bar thickness. |
+| `windows/seethrough.py` | The see-through keyboard: a click-through copy of what is behind the keyboard, laid over the keys. |
 | `windows/updater.py` | Update check (tray: Check for updates), the update window, and the in-place install. |
 | `VERSION` | The installed version, read by the update check. |
 | `windows/GboardRelay.apk` | Pre-built debug APK of the relay app. |

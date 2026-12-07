@@ -423,7 +423,7 @@ def _dpi_setup():
 
 
 def _work_area_and_scale():
-    """Work area (l, t, r, b) and scale of the monitor the owner is working on."""
+    """Work area (l, t, r, b) and scale of the monitor with the foreground window."""
     import ctypes.wintypes as wt
     u = ctypes.windll.user32
     try:
@@ -492,7 +492,7 @@ def _foreground():
 
 def _hand_back(prev, mine):
     """Tk activates a window the first time it is shown, whatever its style says. If that
-    happened, give the foreground straight back to the window the owner was typing in."""
+    happened, give the foreground straight back to the window that was being typed in."""
     try:
         u = ctypes.windll.user32
         if prev and prev != mine and _foreground() == mine:
