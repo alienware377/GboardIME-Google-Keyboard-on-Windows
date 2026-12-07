@@ -1720,7 +1720,7 @@ def _touch_watch_impl():
     u.GetMessageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, _wt.UINT, _wt.UINT]
 
     u.GetRawInputDeviceInfoW.restype = ctypes.c_int
-    state = {"last_clear": 0.0, "prep_cache": {}, "name_cache": {}}
+    state = {"last_clear": 0.0, "dev_cache": {}, "name_cache": {}}
     RIDI_DEVICENAME = 0x20000007
 
     def _dev_name(hdev):
@@ -1760,7 +1760,8 @@ def _touch_watch_impl():
         hdev = hdr.hDevice
         name = _dev_name(hdev)
         lname = name.lower()
-        excluded = any(x in lname for x in _TOUCH_EXCLUDE)
+        if any(x in lname for x in _TOUCH_EXCLUDE):
+            return   # nothing below has a side effect for these, so skip the parsing too
 
         off = ctypes.sizeof(_RAWINPUTHEADER)
         size_hid = int.from_bytes(bytes(buf[off:off+4]), "little")
@@ -1769,8 +1770,10 @@ def _touch_watch_impl():
         if size_hid == 0 or count == 0:
             return
 
-        prep = state["prep_cache"].get(hdev)
-        if prep is None:
+        # A digitizer's report layout never changes, so read its preparsed data and axis
+        # ranges once per device instead of on every report (a glide sends hundreds a second).
+        dev = state["dev_cache"].get(hdev)
+        if dev is None:
             psz = _wt.UINT(0)
             u.GetRawInputDeviceInfoW(_wt.HANDLE(hdev), _RIDI_PREPARSEDDATA, None,
                                      ctypes.byref(psz))
@@ -1779,26 +1782,27 @@ def _touch_watch_impl():
             prep = (ctypes.c_ubyte * psz.value)()
             u.GetRawInputDeviceInfoW(_wt.HANDLE(hdev), _RIDI_PREPARSEDDATA, prep,
                                      ctypes.byref(psz))
-            state["prep_cache"][hdev] = prep
-        prep_p = ctypes.cast(prep, ctypes.c_void_p)
-
-        caps = _HIDP_CAPS()
-        if hid.HidP_GetCaps(prep_p, ctypes.byref(caps)) != _HIDP_STATUS_SUCCESS:
-            return
-        n = _wt.USHORT(caps.NumberInputValueCaps)
-        if n.value == 0:
-            return
-        vcaps = (_HIDP_VALUE_CAPS * n.value)()
-        if hid.HidP_GetValueCaps(_HIDP_Input, vcaps, ctypes.byref(n),
-                                 prep_p) != _HIDP_STATUS_SUCCESS:
-            return
-        xmax = ymax = 0
-        for i in range(n.value):
-            vc = vcaps[i]
-            if vc.UsagePage == 0x01 and vc.Usage == 0x30:   xmax = vc.LogicalMax
-            elif vc.UsagePage == 0x01 and vc.Usage == 0x31: ymax = vc.LogicalMax
-        if xmax <= 0 or ymax <= 0:
-            return
+            prep_p = ctypes.cast(prep, ctypes.c_void_p)
+            caps = _HIDP_CAPS()
+            if hid.HidP_GetCaps(prep_p, ctypes.byref(caps)) != _HIDP_STATUS_SUCCESS:
+                return
+            n = _wt.USHORT(caps.NumberInputValueCaps)
+            if n.value == 0:
+                return
+            vcaps = (_HIDP_VALUE_CAPS * n.value)()
+            if hid.HidP_GetValueCaps(_HIDP_Input, vcaps, ctypes.byref(n),
+                                     prep_p) != _HIDP_STATUS_SUCCESS:
+                return
+            xmax = ymax = 0
+            for i in range(n.value):
+                vc = vcaps[i]
+                if vc.UsagePage == 0x01 and vc.Usage == 0x30:   xmax = vc.LogicalMax
+                elif vc.UsagePage == 0x01 and vc.Usage == 0x31: ymax = vc.LogicalMax
+            if xmax <= 0 or ymax <= 0:
+                return
+            dev = (prep, prep_p, xmax, ymax)
+            state["dev_cache"][hdev] = dev
+        prep, prep_p, xmax, ymax = dev
 
         rpt = (ctypes.c_char * size_hid).from_buffer(buf, report0)
         xval = _wt.ULONG(0); yval = _wt.ULONG(0)
@@ -1822,8 +1826,6 @@ def _touch_watch_impl():
             pad = 45
             on_emu = (rc.left - pad <= sx <= rc.right + pad
                       and rc.top - pad <= sy <= rc.bottom + pad)
-        if excluded:
-            return
         if on_emu:
             _last_emu_touch = now
         # Log the decision once per distinct tap (gap since the last touch event).
@@ -1876,10 +1878,10 @@ def _touch_watch_impl():
         return
 
     # Register every digitizer usage so we catch whatever the touchscreen/pen reports
-    # as: touchscreen (0x04), pen (0x02), digitizer (0x01), touchpad (0x05). Also
-    # register generic mouse (page 0x01 usage 0x02) as a plumbing test — if we see
-    # WM_INPUT on mouse moves, the window/loop work and only the digitizer usage is off.
-    devs = [(0x0D, 0x04), (0x0D, 0x02), (0x0D, 0x01), (0x0D, 0x05), (0x01, 0x02)]
+    # as: touchscreen (0x04), pen (0x02), digitizer (0x01), touchpad (0x05). The generic
+    # mouse is deliberately NOT registered: its reports are ignored below, but as a sink
+    # it would wake this thread (and run two GetRawInputData calls) on every mouse move.
+    devs = [(0x0D, 0x04), (0x0D, 0x02), (0x0D, 0x01), (0x0D, 0x05)]
     rids = (_RAWINPUTDEVICE * len(devs))()
     for i, (pg, us) in enumerate(devs):
         rids[i] = _RAWINPUTDEVICE(pg, us, _RIDEV_INPUTSINK, hwnd)
