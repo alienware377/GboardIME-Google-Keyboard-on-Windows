@@ -2224,6 +2224,19 @@ def _focus_sig(fg, ctrl):
         pass
     return (fg, ct, name, rect)
 
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+_FOCUS_IDLE_POLL = 1.0   # seconds between full focus reads while nothing is being touched
+
+def _last_input_tick():
+    """Tick count of the last keyboard, mouse, pen or touch input in the session
+    (injected input counts too). A change means someone is at the PC."""
+    li = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+        return li.dwTime
+    return None
+
 def _focus_watcher():
     """Poll the keyboard-focused UIA element. When an input box gains focus, raise
     the keyboard; when focus leaves to a non-editable element, auto-hide it.
@@ -2242,6 +2255,7 @@ def _focus_watcher():
     _last_sync_key = None  # stable identity of the last field we sent SYNC for
     last_cursor    = None  # (sel_start, sel_end) of last CURSOR command sent
     noned_start    = None  # when focus most recently became non-editable (re-entry detect)
+    idle_state     = None  # (foreground, last input tick, time) of the last full focus read
     while True:
         # The ENTIRE body is guarded: a single uncaught exception here used to kill
         # the thread, silently disabling auto show/hide "after a while". Now it logs
@@ -2262,6 +2276,22 @@ def _focus_watcher():
                 # can't suppress a random field after auto mode is re-enabled.
                 _suppress_request.clear()
                 continue
+            # Every UIA call below is answered by the FOCUSED app's own UI thread, so a busy
+            # app (a game, Unity, a big Electron window) pays for each one. Focus does not
+            # change without input, a new foreground window or a request of ours, so while
+            # the PC is untouched the full read is done once a second instead of every tick.
+            try:
+                fg = ctypes.windll.user32.GetForegroundWindow()
+            except Exception:
+                fg = 0
+            if fg and _is_emulator_window(fg):
+                continue                  # focus is on the keyboard itself: nothing to read
+            tick = _last_input_tick()
+            if (not typed and idle_state is not None and tick is not None
+                    and fg == idle_state[0] and tick == idle_state[1]
+                    and not _suppress_request.is_set() and not _resync_deadline
+                    and time.monotonic() - idle_state[2] < _FOCUS_IDLE_POLL):
+                continue
             try:
                 ctrl = auto.GetFocusedControl()
             except Exception:
@@ -2271,9 +2301,18 @@ def _focus_watcher():
                 fg = ctypes.windll.user32.GetForegroundWindow()
             except Exception:
                 fg = 0
+            idle_state = (fg, tick, time.monotonic())
             if fg and _is_emulator_window(fg):
                 continue
-            sig = _focus_sig(fg, ctrl)
+            # The field signature costs three more UIA calls and is only compared or
+            # stored while a suppression is involved, so it is read on demand.
+            sig_memo = []
+
+            def get_sig():
+                if not sig_memo:
+                    sig_memo.append(_focus_sig(fg, ctrl))
+                return sig_memo[0]
+
             editable = _is_editable_focus(ctrl)
             # No-accessibility apps (Blender): treat the whole app as editable.
             if not editable and fg and _fg_exe(fg) in _ALWAYS_EDITABLE_EXES:
@@ -2283,7 +2322,7 @@ def _focus_watcher():
             # so the auto show/hide MODE itself is not affected.
             if _suppress_request.is_set():
                 _suppress_request.clear()
-                suppress_sig = sig
+                suppress_sig = get_sig()
                 log("[auto] minimize click -> auto-show suppressed for current field")
             # Trust the REAL window state, not the flag — a manual minimize/close
             # otherwise desyncs the flag and auto-show stops working entirely.
@@ -2294,11 +2333,11 @@ def _focus_watcher():
                 # so we don't pop right back up while it still has focus.
                 if shown and _auto_shown:
                     hide_emulator()
-                    suppress_sig = sig
+                    suppress_sig = get_sig()
                 continue
 
             # Focus moved off the suppressed field → clear the suppression.
-            if suppress_sig is not None and sig != suppress_sig:
+            if suppress_sig is not None and get_sig() != suppress_sig:
                 suppress_sig = None
 
             now2 = time.time()
@@ -2310,7 +2349,7 @@ def _focus_watcher():
             resync_armed = _resync_deadline and now2 < _resync_deadline
 
             if editable:
-                if not shown and sig != suppress_sig:
+                if not shown and (suppress_sig is None or get_sig() != suppress_sig):
                     show_emulator(manual=False)
                 # ── Android buffer sync ─────────────────────────────────────
                 skey = _sync_key(fg, ctrl)
