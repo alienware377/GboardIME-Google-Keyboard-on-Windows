@@ -102,6 +102,13 @@ except Exception as _e:
     extras = None
     log(f"[extras] not loaded: {_e}")
 
+# Window look (transparency, bar styles and thickness, settings window) lives in look.py.
+try:
+    import look
+except Exception as _e:
+    look = None
+    log(f"[look] not loaded: {_e}")
+
 def _extras_handle(kind, arg):
     """Let sticky modifiers (Ctrl/Alt/Shift/Win/Fn on the extra rows) apply to a key
     typed on Gboard. Returns True if extras handled it, False to inject normally."""
@@ -583,6 +590,8 @@ def _keyboard_watchdog():
             continue
         _stamp_children_noactivate(hwnd)
         _hide_emulator_toolbar(hwnd)
+        if look is not None:
+            look.apply_emulator_alpha(hwnd)     # Qt may rebuild its window and drop the alpha
         try:
             _tune_emulator_process(hwnd)
         except Exception as e:
@@ -1026,6 +1035,8 @@ def _make_keyboard_window(hwnd):
     st |= WS_POPUP
     _SetWindowLongPtr(hwnd, GWL_STYLE, st)
     _disable_pen_gestures(hwnd)
+    if look is not None:
+        look.apply_emulator_alpha(hwnd)     # the layered style must survive every re-style
     # The clickable render surface is a child window — stamp the whole tree so a
     # tap on Gboard can't activate the emulator and steal Windows focus.
     n = _stamp_children_noactivate(hwnd)
@@ -1174,8 +1185,12 @@ def _position_emulator():
     # Everything glued around the emulator has to fit too: the top drag handle, the
     # bottom title bar, and any extra key rows/columns. (Before the extras existed
     # the bottom bar was left out, so a docked keyboard pushed it onto the taskbar.)
-    top_h = max(22, int(round(18 * scale)))
-    bar_h = max(28, int(round(24 * scale)))
+    # Real current heights (0 when a bar is switched off), the same numbers the bars use.
+    if look is not None:
+        top_h, bar_h = look.top_px(scale), look.bottom_px(scale)
+    else:
+        top_h = max(22, int(round(18 * scale)))
+        bar_h = max(28, int(round(24 * scale)))
     el, et, er, eb = (0, 0, 0, bar_h)
     if extras is not None:
         try:
@@ -1375,248 +1390,36 @@ def toggle_emulator():
     else:
         show_emulator(manual=True)
 
-# ── Custom dark-grey title bar (host-drawn overlay) ──────────────────────────
-# A borderless emulator window has no caption to drag or minimize. We draw our own
-# slim dark-grey bar as a separate always-on-top, no-activate overlay floating
-# directly BELOW the emulator: a "⌨ Gboard" label + a "—" minimize button. Dragging
-# the bar moves the emulator with it; the minimize button hides the keyboard (same
-# as Ctrl+Alt+K). A poll loop keeps the bar glued to the emulator's bottom edge and
-# shows/hides it in lockstep with the emulator.
-_BAR_BG      = "#2b2b2b"
-_BAR_BG_HOT  = "#3a3a3a"
-_BAR_FG      = "#d0d0d0"
-_BAR_BTN_HOT = "#c0392b"   # red hover on the minimize button area
+# ── Edge bars ────────────────────────────────────────────────────────────────
+# A borderless emulator window has no caption to drag or minimize, so look.py draws a
+# bar (or a small tab, or nothing) on its top and bottom edges: a drag handle plus a
+# minimize button that hides the keyboard like Ctrl+Alt+K. Their style, thickness and
+# transparency are set from the tray's "Window look..." window.
+
+def _minimize_from_bar():
+    """The bar's minimize button. Suppress BEFORE hiding so the watcher can't re-show in
+    between: the bar never takes focus, so the text field stays focused and auto-show
+    would otherwise negate the click on the next tick."""
+    _suppress_request.set()
+    hide_emulator()
 
 def _titlebar_thread():
+    """Owns the host's one Tk interpreter. The bars (look.py) and the extra key bars
+    (extras.py) are toplevels of its hidden root; Tk is not thread-safe, so every window
+    has to live in this thread."""
     try:
         import tkinter as tk
     except Exception as e:
         log(f"[titlebar] tkinter unavailable, skipping custom bar: {e}")
         return
-
-    u = ctypes.windll.user32
-
-    # Bar height scaled to the emulator's monitor DPI (physical px, since the
-    # process is per-monitor DPI aware). Default 2.0 for this 200% display.
-    hwnd0 = _find_emulator_hwnd()
-    scale = _window_scale(hwnd0) if hwnd0 else 2.0
-    BAR_H  = max(28, int(round(24 * scale)))     # thicker bottom bar
-    TOP_H  = max(22, int(round(18 * scale)))     # top handle: thick enough to hold
-                                                 # its own minimize button
-    FONT_PX = max(10, int(round(10 * scale)))
-    RADIUS = max(8,  int(round(11 * scale)))     # rounded top-corner radius
-
-    gdi = ctypes.windll.gdi32
-    gdi.CreateRoundRectRgn.restype  = ctypes.c_void_p
-    gdi.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
-
     root = tk.Tk()
-    root.overrideredirect(True)            # no native Tk frame — just our bar
-    root.attributes("-topmost", True)
-    root.configure(bg=_BAR_BG)
-    root.withdraw()                        # hidden until the emulator is shown
-
-    # Stamp the Tk top-level so it never steals focus and never shows in taskbar.
-    def _stamp_bar():
-        h = root.winfo_id()
-        p = u.GetParent(h)
-        target = p if p else h
-        ex = _GetWindowLongPtr(target, GWL_EXSTYLE)
-        ex |= WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-        ex &= ~WS_EX_APPWINDOW
-        _SetWindowLongPtr(target, GWL_EXSTYLE, ex)
-        return target
-
-    bar_hwnd = [0]
-
-    container = tk.Frame(root, bg=_BAR_BG, height=BAR_H)
-    container.pack(fill="both", expand=True)
-
-    title = tk.Label(container, text="⌨ Gboard", bg=_BAR_BG, fg=_BAR_FG,
-                     font=("Segoe UI", FONT_PX), anchor="w", padx=int(8 * scale))
-    title.pack(side="left", fill="both", expand=True)
-
-    btn = tk.Label(container, text="—", bg=_BAR_BG, fg=_BAR_FG,
-                   font=("Segoe UI", FONT_PX), width=4)
-    btn.pack(side="right", fill="y")
-
-    # ── Minimize button ──
-    def _on_min_enter(_):  btn.configure(bg=_BAR_BTN_HOT, fg="#ffffff")
-    def _on_min_leave(_):  btn.configure(bg=_BAR_BG, fg=_BAR_FG)
-    def _on_min_click(_):
+    root.withdraw()
+    if look is not None:
         try:
-            # Suppress BEFORE hiding so the watcher can't re-show in between: the
-            # bar never takes focus, so the text field stays focused and auto-show
-            # would otherwise negate the click on the next tick.
-            _suppress_request.set()
-            hide_emulator()
+            look.attach(root)
+            log("[titlebar] edge bars started")
         except Exception as e:
-            log(f"[titlebar] minimize failed: {e}")
-    btn.bind("<Enter>", _on_min_enter)
-    btn.bind("<Leave>", _on_min_leave)
-    btn.bind("<Button-1>", _on_min_click)
-
-    # ── Drag the bar → move the emulator with it ──
-    drag = {"cx": 0, "cy": 0, "ex": 0, "ey": 0, "hwnd": 0}
-
-    def _cursor():
-        pt = _POINT(); u.GetCursorPos(ctypes.byref(pt)); return pt.x, pt.y
-
-    def _on_drag_start(_):
-        h = _find_emulator_hwnd()
-        if not h:
-            return
-        wr = _RECT(); _GetWindowRect(ctypes.c_void_p(h), ctypes.byref(wr))
-        drag["cx"], drag["cy"] = _cursor()
-        drag["ex"], drag["ey"] = wr.left, wr.top
-        drag["hwnd"] = h
-
-    # A thin BLANK handle glued to the TOP edge of the emulator, so the window can
-    # also be dragged from above (mirrors the bottom bar). No label, no buttons.
-    top = tk.Toplevel(root)
-    top.overrideredirect(True)
-    top.attributes("-topmost", True)
-    top.configure(bg=_BAR_BG)
-    top.withdraw()
-    top_hwnd = [0]
-
-    def _stamp_top():
-        h = top.winfo_id()
-        p = u.GetParent(h)
-        target = p if p else h
-        ex = _GetWindowLongPtr(target, GWL_EXSTYLE)
-        ex |= WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-        ex &= ~WS_EX_APPWINDOW
-        _SetWindowLongPtr(target, GWL_EXSTYLE, ex)
-        return target
-
-    # Subtle centered grip so it reads as a draggable handle despite being blank.
-    grip = tk.Label(top, text="•••", bg=_BAR_BG, fg="#6a6a6a",
-                    font=("Segoe UI", max(7, int(round(7 * scale)))))
-    grip.place(relx=0.5, rely=0.5, anchor="center")
-    # Second minimize button, mirroring the bottom bar's. Placed rather than packed
-    # so it sits above the centred grip without stealing the grip's drag area.
-    top_btn = tk.Label(top, text="—", bg=_BAR_BG, fg=_BAR_FG,
-                       font=("Segoe UI", max(7, int(round(8 * scale)))),
-                       width=4)
-    top_btn.place(relx=1.0, rely=0.5, anchor="e")
-
-    def _top_enter(_): top.configure(bg=_BAR_BG_HOT); grip.configure(bg=_BAR_BG_HOT)
-    def _top_leave(_): top.configure(bg=_BAR_BG);     grip.configure(bg=_BAR_BG)
-    top.bind("<Enter>", _top_enter)
-    top.bind("<Leave>", _top_leave)
-
-    # Its own hover colours, and it must NOT inherit the bar's drag bindings -
-    # otherwise a click here would start a drag instead of minimizing.
-    def _top_btn_enter(_): top_btn.configure(bg=_BAR_BTN_HOT, fg="#ffffff")
-    def _top_btn_leave(_): top_btn.configure(bg=_BAR_BG, fg=_BAR_FG)
-    top_btn.bind("<Enter>", _top_btn_enter)
-    top_btn.bind("<Leave>", _top_btn_leave)
-    top_btn.bind("<Button-1>", _on_min_click)
-
-    def _on_drag_move(_):
-        h = drag["hwnd"]
-        if not h:
-            return
-        cx, cy = _cursor()
-        nx = drag["ex"] + (cx - drag["cx"])
-        ny = drag["ey"] + (cy - drag["cy"])
-        # Move the emulator; the sync loop reglues both handles. Move them immediately
-        # too so they track the cursor without a 1-tick lag.
-        # Position only: it is already on top, and re-raising it on every motion event
-        # covered the extra key rows sitting over it (they flashed while dragging).
-        _SetWindowPos(ctypes.c_void_p(h), None,
-                      nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
-        wr = _RECT(); _GetWindowRect(ctypes.c_void_p(h), ctypes.byref(wr))
-        w = wr.right - wr.left
-        root.geometry(f"{w}x{BAR_H}+{wr.left}+{wr.bottom + _bottom_rows_px()}")
-        top.geometry(f"{w}x{TOP_H}+{wr.left}+{wr.top - TOP_H}")
-
-
-    def _on_drag_end(_):
-        # Remember where the user let go, so the window comes back here next session.
-        # Saved on RELEASE, not during the drag: _on_drag_move fires per mouse motion
-        # and would otherwise write the settings file dozens of times per drag.
-        h = drag["hwnd"]
-        if not h:
-            return
-        wr = _RECT()
-        if _GetWindowRect(ctypes.c_void_p(h), ctypes.byref(wr)):
-            _set_manual_pos(wr.left, wr.top)
-
-    for w in (title, container, top, grip):
-        w.bind("<Button-1>", _on_drag_start)
-        w.bind("<B1-Motion>", _on_drag_move)
-        w.bind("<ButtonRelease-1>", _on_drag_end)
-
-    # Round only the BOTTOM corners: the region starts RADIUS above the bar so the
-    # top rounded corners fall above the window and are clipped, leaving the top
-    # edge square so it meets the emulator's bottom flush.
-    def _round_bottom(hwnd, w):
-        rgn = gdi.CreateRoundRectRgn(0, -RADIUS, w + 1, BAR_H + 1,
-                                     RADIUS * 2, RADIUS * 2)
-        _SetWindowRgn(ctypes.c_void_p(hwnd), ctypes.c_void_p(rgn), True)
-
-    # Bottom key rows (extras.py) sit directly under the keyboard, so the bottom bar
-    # moves down below them.
-    def _bottom_rows_px():
-        if extras is None:
-            return 0
-        try:
-            return extras.bottom_offset(scale)
-        except Exception:
-            return 0
-
-    # ── Sync loop: keep the bar glued above the emulator, mirror show/hide ──
-    state = {"shown": None, "rw": 0}
-    def _sync():
-        try:
-            h = _find_emulator_hwnd()
-            if h and _is_emu_shown(h):
-                wr = _RECT(); _GetWindowRect(ctypes.c_void_p(h), ctypes.byref(wr))
-                w = wr.right - wr.left
-                g = (f"{w}x{BAR_H}+{wr.left}+{wr.bottom + _bottom_rows_px()}",
-                     f"{w}x{TOP_H}+{wr.left}+{wr.top - TOP_H}")
-                if g != state.get("g"):
-                    root.geometry(g[0])
-                    top.geometry(g[1])
-                    # Apply now: Tk moves windows later, when idle, and the topmost
-                    # SetWindowPos below would make it drop the move, so the handles
-                    # stayed put after a re-dock (key size, extra key edits).
-                    root.update_idletasks()
-                    state["g"] = g
-                if state["shown"] is not True:
-                    root.deiconify()
-                    top.deiconify()
-                    if not bar_hwnd[0]:
-                        bar_hwnd[0] = _stamp_bar()
-                    if not top_hwnd[0]:
-                        top_hwnd[0] = _stamp_top()
-                    state["shown"] = True
-                    state["rw"] = 0          # force region re-apply after re-show
-                if bar_hwnd[0] and w != state["rw"]:
-                    _round_bottom(bar_hwnd[0], w)
-                    state["rw"] = w
-                # Re-assert topmost above the emulator without activating.
-                for bh in (bar_hwnd[0], top_hwnd[0]):
-                    if bh:
-                        _SetWindowPos(ctypes.c_void_p(bh),
-                                      ctypes.c_void_p(HWND_TOPMOST), 0, 0, 0, 0,
-                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-            else:
-                if state["shown"] is not False:
-                    root.withdraw()
-                    top.withdraw()
-                    state["shown"] = False
-                    state["g"] = None        # re-apply the spot on the next show
-        except Exception as e:
-            log(f"[titlebar] sync error: {e}")
-        root.after(120, _sync)
-
-    root.after(200, _sync)
-    log("[titlebar] custom dark-grey title bar started")
-    # The extra key bars share this Tk interpreter: Tk is not thread-safe, so every
-    # window has to live in this one thread.
+            log(f"[look] attach failed: {e}")
     if extras is not None:
         try:
             extras.attach(root)
@@ -2875,6 +2678,9 @@ def run_tray():
     # Docking is also how you UNDO a manual drag: it forgets the remembered position,
     # so the keyboard returns to the corner now and on every future start.
     def on_dock(icon, item):    _clear_manual_pos(); _dock_emulator_bottom()
+    def on_look(icon, item):
+        if look is not None:
+            look.open_window()
     # Off the tray thread: a slow adb must never freeze the menu.
     def on_adb(icon, item):     threading.Thread(target=setup_adb_reverse, daemon=True).start()
     def on_quit(icon, item):
@@ -2931,6 +2737,8 @@ def run_tray():
             pystray.MenuItem("Keyboard size", size_menu),
             pystray.MenuItem("Extra keys...", lambda icon, item: extras and extras.open_builder(),
                              enabled=lambda item: extras is not None),
+            pystray.MenuItem("Window look...", on_look,
+                             enabled=lambda item: look is not None),
             pystray.MenuItem("Screen height (restarts emulator)", height_menu),
             pystray.MenuItem("Re-apply ADB reverse",          on_adb),
             pystray.Menu.SEPARATOR,
@@ -2984,6 +2792,24 @@ if __name__ == "__main__":
     if "extras" in _OFF:
         extras = None
 
+    # 0a. Window look (bars, transparency): settings first, extras reads its alpha.
+    if look is not None:
+        try:
+            look.init({
+                "log": log, "settings_load": _settings_load, "settings_set": _settings_set,
+                "find_emulator_hwnd": _find_emulator_hwnd, "is_emu_shown": _is_emu_shown,
+                "window_scale": _window_scale, "work_area": _work_area,
+                "reposition": _request_reposition,
+                "minimize": _minimize_from_bar, "set_manual_pos": _set_manual_pos,
+                "bottom_rows_px": lambda scale: extras.bottom_offset(scale) if extras else 0,
+                "touch_friendly": extras.touch_friendly if extras else None,
+                "keyboard_rect": extras.keyboard_rect if extras else (lambda: None),
+                "icon_path": extras.ICON_PATH if extras else None,
+            })
+        except Exception as e:
+            log(f"[look] init failed: {e}")
+            look = None
+
     # 0b. Extra key rows: hand over the host helpers before anything starts typing.
     if extras is not None:
         try:
@@ -2997,6 +2823,8 @@ if __name__ == "__main__":
                 "send_to_android": send_to_android, "adb_path": ADB_PATH,
                 "run_adb": run_adb,
                 "reposition": _request_reposition,
+                "alpha": look.alpha if look else (lambda part: 1.0),
+                "top_px": look.top_px if look else (lambda scale: max(22, int(round(18 * scale)))),
             })
         except Exception as e:
             log(f"[extras] init failed: {e}")

@@ -1021,6 +1021,21 @@ def _stamp(tkwin):
     return target
 
 
+def _set_alpha(win, cache):
+    """Match a Tk overlay's opacity to the 'extra keys' transparency from the Window look
+    settings. 'cache' remembers the last value so this is free when nothing changed."""
+    try:
+        a = API["alpha"]("keys")
+    except Exception:
+        a = 1.0
+    if cache.get("a") != a:
+        try:
+            win.attributes("-alpha", a)
+            cache["a"] = a
+        except Exception as e:
+            log(f"alpha: {e}")
+
+
 class _GESTURECONFIG(ctypes.Structure):
     _fields_ = [("dwID", wt.DWORD), ("dwWant", wt.DWORD), ("dwBlock", wt.DWORD)]
 
@@ -1228,6 +1243,7 @@ class _Bar:
         self.repeat_job = None
         self.shown = False
         self.rgn_key = None
+        self.alpha_cache = {}
         self.label.bind("<ButtonPress-1>", self._down)
         self.label.bind("<ButtonRelease-1>", self._up)
         self.label.bind("<B1-Motion>", self._move)
@@ -1304,6 +1320,7 @@ class _Bar:
             self.geom = g
         elif self.shown and not _is_at(self.hwnd, *g):
             _move_now(self.win, *g)     # a move got lost: put it right
+        _set_alpha(self.win, self.alpha_cache)
         if not self.shown:
             self.win.deiconify()
             self.shown = True
@@ -1374,6 +1391,7 @@ class _EditButton:
         self.pressed = False
         self.drawn = None
         self.photo = None
+        self.alpha_cache = {}
         self.label.bind("<ButtonPress-1>", self._down)
         self.label.bind("<ButtonRelease-1>", self._up)
 
@@ -1396,6 +1414,7 @@ class _EditButton:
         if g != self.geom or (self.shown and not _is_at(self.hwnd, x, y, size, size)):
             _move_now(self.win, x, y, size, size)
             self.geom = g
+        _set_alpha(self.win, self.alpha_cache)
         if not self.shown:
             self.win.deiconify()
             self.shown = True
@@ -1463,9 +1482,11 @@ class _Banner:
         self.hwnd = 0
         self.shown = False
         self.geom = None
+        self.alpha_cache = {}
 
     def place(self, x, y, w):
         try:
+            _set_alpha(self.win, self.alpha_cache)
             self.msg.configure(wraplength=max(50, w - 60))
             self.win.update_idletasks()
             h = self.win.winfo_reqheight()
@@ -1696,7 +1717,10 @@ class _Manager:
             self.banner = _Banner(self.tk, self.root, self.scale,
                                   on_setup=lambda: (self._mark_seen(), self.open_builder()),
                                   on_close=self._mark_seen)
-        top_handle = max(22, int(round(18 * self.scale)))
+        try:
+            top_handle = API["top_px"](self.scale)       # 0 when the top bar is off
+        except Exception:
+            top_handle = max(22, int(round(18 * self.scale)))
         y = wr.top - top_handle - int(4 * self.scale)
         if y < int(80 * self.scale):                  # no room above: sit inside the top
             y = wr.top + int(120 * self.scale)

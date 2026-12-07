@@ -64,6 +64,7 @@ behave exactly as they do on a phone.
 | `windows/gboard_host.py` | The Windows host. Receives commands and replays them via `SendInput`; system-tray icon; draggable custom title bar docked to the emulator window. |
 | `windows/extras.py` | Extra key rows and columns around the keyboard (Ctrl, Alt, Shift, Win, Fn, arrows, F-keys, cut/copy/paste, custom shortcuts), themed to match Gboard. |
 | `windows/extras_builder.py` | The drag and drop editor for the extra keys. |
+| `windows/look.py` | The bars on the keyboard's top and bottom edges (full bar, small tab or off) and the **Window look...** settings: transparency and bar thickness. |
 | `windows/GboardRelay.apk` | Pre-built debug APK of the relay app. |
 | `windows/debloat_removed_packages.txt` | The ~70 packages removed from the AVD to cut background load, with restore instructions. |
 | `setup.ps1` | One-time bootstrap: SDK tools, system image, AVD, Python deps, builds the APK. |
@@ -156,6 +157,20 @@ Changes show on the real keyboard straight away; **Save** keeps them, **Cancel**
 **Look:** the rows match your current Gboard theme automatically, including picture themes
 (**Re-read Gboard theme** after you change it), or pick a solid colour or a gradient, a text
 colour, and a key size. The editor button itself can be switched off there too.
+
+## Window look
+
+Tray menu, **Window look...**: how the keyboard window is drawn. Changes apply as you move
+them and are remembered.
+
+- **Transparency:** one slider for the whole window (keyboard, extra keys and bars) and one each
+  for the bars, the keyboard itself and the extra keys. A part shows at the whole-window value
+  times its own, and never below 20%, so it cannot disappear.
+- **Bars:** the top and bottom edge each get their own style, **Full bar**, **Tab** (a small
+  handle in the middle with the grip and the minimize button; the rest of the edge stays
+  click-through) or **Off**, and their own thickness. Dragging a bar or tab moves the keyboard.
+  With both bars off there is nothing to drag or minimize from; use the tray icon or
+  Ctrl+Alt+K, and **Dock to bottom-right** to bring the keyboard back to the corner.
 
 ## Relay protocol (newline-delimited TCP)
 
