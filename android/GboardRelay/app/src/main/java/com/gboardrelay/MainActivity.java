@@ -20,6 +20,7 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -40,6 +41,10 @@ public class MainActivity extends Activity {
     private static final String HOST_ADDR = "127.0.0.1";
     private static final int CONNECT_TIMEOUT_MS = 5000;
     private static final int SILENCE_TIMEOUT_MS = 15000;   // host PINGs every 5 s
+    private static final int RECONNECT_MS = 2000;           // wait between tries while the host is up
+    private static final int RECONNECT_MAX_MS = 10000;      // ... and when it stays down
+    private static final int FAST_RETRIES = 5;              // tries at RECONNECT_MS before backing off
+    private static final int MAX_BATCH = 64;                // commands joined into one write
 
     private RelayEditText inputField;
     private Handler mainHandler;
@@ -48,6 +53,10 @@ public class MainActivity extends Activity {
      *  produced. A multi-threaded pool races DEL/TEXT writes out of order, which
      *  jumbles corrections, swipe spacing, and commit-then-delete sequences. */
     private ExecutorService sendExecutor;
+    /** Commands waiting for sendExecutor. Several are often pending at once (a swipe
+     *  commits as DEL + TEXT), so one task writes everything queued so far in a single
+     *  socket write. Only that one thread removes from it, so the order is kept. */
+    private final ConcurrentLinkedQueue<String> sendQueue = new ConcurrentLinkedQueue<>();
 
     private volatile PrintWriter socketOut;
     private volatile Socket activeSocket;
@@ -256,8 +265,10 @@ public class MainActivity extends Activity {
 
     private void connectLoop() {
         ioExecutor.submit(() -> {
+            int misses = 0;   // sessions in a row that ended without a word from the host
             while (!Thread.currentThread().isInterrupted()) {
                 Socket s = new Socket();
+                boolean heard = false;
                 try {
                     s.connect(new InetSocketAddress(HOST_ADDR, HOST_PORT), CONNECT_TIMEOUT_MS);
                     s.setTcpNoDelay(true);
@@ -275,6 +286,7 @@ public class MainActivity extends Activity {
                             new InputStreamReader(s.getInputStream()));
                     String line;
                     while ((line = reader.readLine()) != null) {
+                        heard = true;
                         if ("CLEAR".equals(line)) {
                             // Reposition CLEAR: install the shadow buffer (not a truly
                             // empty field) so Gboard keeps its editing panel enabled.
@@ -294,20 +306,39 @@ public class MainActivity extends Activity {
                 socketOut = null;
                 activeSocket = null;
                 noteConnection(false);
-                try { Thread.sleep(2000); } catch (InterruptedException ie) { break; }
+                // A tunnel that is up with no host behind it accepts and drops at once, so
+                // only a session that heard from the host counts as a working link. While the
+                // host stays away, retry less and less often instead of every 2 s.
+                misses = heard ? 0 : misses + 1;
+                long wait = misses <= FAST_RETRIES ? RECONNECT_MS
+                        : Math.min(RECONNECT_MAX_MS, RECONNECT_MS * (misses - FAST_RETRIES + 1));
+                try { Thread.sleep(wait); } catch (InterruptedException ie) { break; }
             }
         });
     }
 
     private void sendCmd(final String cmd) {
         // Serialize on a single thread so commands keep their submission order.
-        sendExecutor.execute(() -> {
-            PrintWriter out = socketOut;
-            if (out != null) {
-                try { out.println(cmd); }
-                catch (Exception ignored) {}
-            }
-        });
+        sendQueue.add(cmd);
+        sendExecutor.execute(this::flushSendQueue);
+    }
+
+    /** Runs on sendExecutor: writes every command queued so far in one go. A task whose
+     *  commands were already written by an earlier one finds the queue empty. */
+    private void flushSendQueue() {
+        String cmd = sendQueue.poll();
+        if (cmd == null) return;
+        StringBuilder batch = new StringBuilder(cmd.length() + 1).append(cmd).append('\n');
+        int n = 1;
+        while (n < MAX_BATCH && (cmd = sendQueue.poll()) != null) {
+            batch.append(cmd).append('\n');
+            n++;
+        }
+        PrintWriter out = socketOut;
+        if (out != null) {
+            try { out.print(batch.toString()); out.flush(); }
+            catch (Exception ignored) {}
+        }
     }
 
     // ── Host→app command handlers ────────────────────────────────────────────
