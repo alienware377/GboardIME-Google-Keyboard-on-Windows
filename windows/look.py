@@ -29,6 +29,12 @@ API = {}                                   # filled by init()
 MIN_PCT = 20                               # lowest allowed transparency setting, in percent
 MIN_H, MAX_H = 14, 48                      # bar thickness range, logical px (100% scaling)
 MIN_PX = 20                                # a bar never gets thinner than this many real px
+# Making the keyboard (emulator) window itself see-through is switched off. On the real
+# emulator SetLayeredWindowAttributes is accepted but nothing changes on screen, although it
+# works on every stand-in window tried (WGL and Direct3D flip-model children, see
+# notes/look). Set this to True to bring the "Keyboard only" slider and the emulator alpha
+# back for experiments; with it off, the emulator window is only ever returned to opaque.
+EMULATOR_ALPHA = False
 STYLES = ("full", "tab", "off")
 STYLE_NAMES = {"full": "Full bar", "tab": "Tab", "off": "Off"}
 DEFAULTS = {"all": 100, "bars": 100, "emu": 100, "keys": 100,
@@ -211,7 +217,7 @@ def apply_emulator_alpha(hwnd):
     if not hwnd:
         return
     try:
-        want = int(round(alpha("emu") * 255))
+        want = int(round(alpha("emu") * 255)) if EMULATOR_ALPHA else 255
         ex = _GetWL(hwnd, GWL_EXSTYLE)
         layered = bool(ex & WS_EX_LAYERED)
         cur_a, cur_f = ctypes.c_ubyte(255), wt.DWORD(0)
@@ -733,14 +739,20 @@ class LookWindow:
 
         self._label(f, "Transparency", self.font_b, fg=WIN_GREY).pack(fill="x", pady=(self.px(14), 0))
         pct = lambda v: f"{v}%"
-        self._slider_row(f, "all", "Whole window (keyboard, extra keys, bars)", MIN_PCT, 100, pct)
+        whole = ("Whole window (keyboard, extra keys, bars)" if EMULATOR_ALPHA
+                 else "Whole window (bars and extra keys)")
+        self._slider_row(f, "all", whole, MIN_PCT, 100, pct)
         self._slider_row(f, "bars", "Bars only", MIN_PCT, 100, pct)
-        self.emu_row = self._slider_row(f, "emu", "Keyboard only", MIN_PCT, 100, pct)
+        if EMULATOR_ALPHA:
+            self._slider_row(f, "emu", "Keyboard only", MIN_PCT, 100, pct)
         keys_row = self._slider_row(f, "keys", "Extra keys only", MIN_PCT, 100, pct)
         self.emu_note = self._label(f, "", self.font_small, fg=AMBER, wraplength=self.px(470))
         self.emu_after = keys_row
-        self.rule_note = self._label(f, "Each part shows at whole window x its own value, never "
-                                        f"below {MIN_PCT}%.", self.font_small, fg=WIN_GREY,
+        rule = (f"Each part shows at whole window x its own value, never below {MIN_PCT}%."
+                if EMULATOR_ALPHA else
+                f"Each part shows at whole window x its own value, never below {MIN_PCT}%. "
+                "The keyboard itself always stays solid.")
+        self.rule_note = self._label(f, rule, self.font_small, fg=WIN_GREY,
                                      wraplength=self.px(470))
         self.rule_note.pack(fill="x", pady=(self.px(4), 0))
 
@@ -785,7 +797,7 @@ class LookWindow:
 
     def _refresh_emu(self):
         """Say so in the window if Windows refused to make the keyboard transparent."""
-        if not self.alive():
+        if not self.alive() or not EMULATOR_ALPHA:
             return
         ok = emulator_alpha_ok()
         self._note(self.emu_note, self.emu_after, (
@@ -811,7 +823,7 @@ class LookWindow:
         self._show_value(key, v)
         update(**{key: v})
         self._flush_soon(delay=600)
-        if key in ("all", "emu"):
+        if EMULATOR_ALPHA and key in ("all", "emu"):
             self.win.after(450, self._refresh_emu)     # by then the keyboard window has answered
 
     def _on_style(self, key, st):
