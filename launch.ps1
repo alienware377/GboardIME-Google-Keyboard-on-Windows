@@ -55,6 +55,37 @@ if ($serial -and -not (Get-Process qemu-system-x86_64 -ErrorAction SilentlyConti
     $serial = $null
 }
 if(-not $serial){
+    # The emulator needs CPU virtualization (Intel VT-x / AMD SVM, used through the
+    # Windows Hypervisor Platform). It is easy to lose after a CPU swap, a BIOS reset
+    # or a BIOS update, and without it the emulator either fails to start or crawls.
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $EMULATOR
+        $psi.Arguments = "-accel-check"
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $accelOut = $p.StandardOutput.ReadToEnd() + $p.StandardError.ReadToEnd()
+        if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch {} }
+        if ($p.HasExited -and ($p.ExitCode -ne 0 -or $accelOut -notmatch "usable")) {
+            Log "CPU virtualization check failed: $($accelOut.Trim())"
+            Add-Type -AssemblyName System.Windows.Forms
+            [System.Windows.Forms.MessageBox]::Show(
+                "GboardIME's Android emulator cannot use CPU virtualization, so it will not start " +
+                "or will be very slow.`n`n" +
+                "1. Turn on CPU virtualization in your BIOS/UEFI settings (Intel: 'Intel " +
+                "Virtualization Technology' / VT-x; AMD: 'SVM Mode'). A new CPU, a BIOS reset or a " +
+                "BIOS update often switches it off.`n" +
+                "2. In Windows, open 'Turn Windows features on or off' and tick 'Windows Hypervisor " +
+                "Platform', then restart.`n`nDetails: $($accelOut.Trim())",
+                "GboardIME", "OK", "Warning") | Out-Null
+        }
+    } catch {
+        Log "CPU virtualization check could not run: $($_.Exception.Message)"
+    }
+
     Log "Starting emulator $AVD_NAME ..."
     # -no-snapshot-load forces a cold boot so the AVD's current hw.lcd resolution
     # (1080x1180 @ 420dpi) and GPU mode are always applied, instead of loading

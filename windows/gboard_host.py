@@ -2868,7 +2868,60 @@ def run_tray():
             pystray.MenuItem("Quit",                           on_quit),
         ),
     )
+    global _tray_icon
+    _tray_icon = icon
     icon.run()
+
+_tray_icon = None
+
+# ── Keyboard window cloaked by Windows ───────────────────────────────────────
+# With more than one virtual desktop, the shell can "cloak" the emulator window: it
+# stays visible and on top as far as Win32 is concerned, but DWM draws nothing, so
+# the keyboard area shows whatever is behind it while the bars and extra keys still
+# appear. Seen after a desktop switch; once the window has been restyled as a tool
+# window the shell no longer tracks it and never uncloaks it, and another process
+# cannot move it back. A restart creates a fresh window, so do that (rarely).
+_CLOAK_RESTART_GAP = 15 * 60
+_last_cloak_restart = 0.0
+
+def _emu_cloaked(hwnd):
+    v = ctypes.c_int(0)
+    try:
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(hwnd), 14,    # DWMWA_CLOAKED
+                                                   ctypes.byref(v), ctypes.sizeof(v))
+    except Exception:
+        return 0
+    return v.value
+
+def _cloak_watch_thread():
+    global _last_cloak_restart
+    strikes = 0
+    while True:
+        time.sleep(2)
+        try:
+            hwnd = _find_emulator_hwnd() if _emulator_visible else None
+            if not hwnd or not ctypes.windll.user32.IsWindowVisible(hwnd):
+                strikes = 0
+                continue
+            c = _emu_cloaked(hwnd)
+            strikes = strikes + 1 if c else 0
+            if strikes != 3:
+                continue
+            log(f"[cloak] keyboard window is cloaked by Windows (flags {c}); it shows nothing")
+            if time.time() - _last_cloak_restart < _CLOAK_RESTART_GAP or _tray_icon is None:
+                continue
+            _last_cloak_restart = time.time()
+            try:
+                _tray_icon.notify("Windows hid the keyboard window (this can happen after "
+                                  "switching virtual desktops). Restarting GboardIME to bring it back.",
+                                  "GboardIME")
+            except Exception:
+                pass
+            time.sleep(3)
+            _gpu_set(False)
+            _leave_via_script(_tray_icon, "restart.ps1")
+        except Exception as e:
+            log(f"[cloak] watch error: {e}")
 
 _repos_lock = threading.Lock()
 _repos_pending = threading.Event()
@@ -2965,6 +3018,7 @@ if __name__ == "__main__":
     threading.Thread(target=_keepalive_thread, daemon=True).start()
     if "heal" not in _OFF:
         threading.Thread(target=_spin_watch_thread, daemon=True).start()
+    threading.Thread(target=_cloak_watch_thread, daemon=True).start()
 
     # 2. Set up ADB reverse (retry in background until emulator is ready)
     #    setup_adb_reverse() reports success, so this really retries now (it used to
