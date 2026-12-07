@@ -1293,6 +1293,7 @@ _GPU_TASK_BOOST   = r"\GboardIME\GPU Boost"
 _GPU_TASK_RELEASE = r"\GboardIME\GPU Release"
 _GPU_RELEASE_DELAY = 10.0   # seconds hidden before releasing, so hide/show doesn't flap
 _gpu = {"available": None, "boosted": None, "lock": threading.Lock()}
+_gpu_wake = threading.Event()   # set when the keyboard is shown, so a parked watcher looks now
 
 def _gpu_tasks_available():
     if _gpu["available"] is None:
@@ -1328,7 +1329,15 @@ def _gpu_boost_thread():
     hidden_since = None
     hwnd, hwnd_at = None, 0.0
     while True:
-        time.sleep(0.25)
+        # Hidden and already released (or no boost tasks at all): nothing to follow
+        # quickly, show_emulator() wakes this thread itself, and a window that appears
+        # by other means is noticed within a second.
+        parked = (_gpu["available"] is False
+                  or (hidden_since is not None
+                      and time.monotonic() - hidden_since >= _GPU_RELEASE_DELAY
+                      and _gpu["boosted"] is not True))
+        _gpu_wake.wait(1.0 if parked else 0.25)
+        _gpu_wake.clear()
         try:
             now = time.monotonic()
             if not hwnd or now - hwnd_at > 5.0:     # EnumWindows is not free; cache it
@@ -1351,6 +1360,7 @@ def show_emulator(manual=False):
     # Start the GPU clock ramp straight away (it takes ~0.5 s) rather than waiting for
     # the watcher's next tick. Off-thread so the show itself is never delayed.
     threading.Thread(target=_gpu_set, args=(True,), daemon=True).start()
+    _gpu_wake.set()
     hwnd = _find_emulator_hwnd()
     if not hwnd:
         log("[auto] show: emulator window not found")
