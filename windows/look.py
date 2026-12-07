@@ -24,20 +24,28 @@ import queue
 import threading
 import time
 
+try:
+    import seethrough
+except Exception:                          # the bars and sliders work without it
+    seethrough = None
+
 API = {}                                   # filled by init()
 
 MIN_PCT = 20                               # lowest allowed transparency setting, in percent
 MIN_H, MAX_H = 14, 48                      # bar thickness range, logical px (100% scaling)
 MIN_PX = 20                                # a bar never gets thinner than this many real px
-# Making the keyboard (emulator) window itself see-through is switched off. On the real
-# emulator SetLayeredWindowAttributes is accepted but nothing changes on screen, although it
-# works on every stand-in window tried (WGL and Direct3D flip-model children, see
-# notes/look). Set this to True to bring the "Keyboard only" slider and the emulator alpha
-# back for experiments; with it off, the emulator window is only ever returned to opaque.
-EMULATOR_ALPHA = False
+# The emulator window itself cannot be made transparent: Windows accepts a layered alpha for
+# it but the picture does not change, and its render child refuses the layered style. The
+# keyboard slider therefore fakes it with seethrough.py (a click-through overlay that shows a
+# live copy of what is behind the keyboard). EMULATOR_LAYERED keeps the layered-alpha attempt
+# available for experiments; off, the emulator window is only ever returned to opaque (which
+# also undoes an alpha an earlier build left behind).
+EMULATOR_LAYERED = False
+SEE_THROUGH = True
+MIN_FPS, MAX_FPS = 1, 20
 STYLES = ("full", "tab", "off")
 STYLE_NAMES = {"full": "Full bar", "tab": "Tab", "off": "Off"}
-DEFAULTS = {"all": 100, "bars": 100, "emu": 100, "keys": 100,
+DEFAULTS = {"all": 100, "bars": 100, "emu": 100, "keys": 100, "fps": 5,
             "top_h": 18, "bot_h": 24, "top": "full", "bottom": "full"}
 
 # The same dark greys the bars have always used, and the settings window's own palette.
@@ -75,6 +83,7 @@ u32.GetParent.argtypes = [ctypes.c_void_p]
 u32.SetWindowRgn.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool]
 u32.RedrawWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
 u32.IsWindow.argtypes = [ctypes.c_void_p]
+u32.IsWindowVisible.argtypes = [ctypes.c_void_p]
 u32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
 gdi.CreateRoundRectRgn.restype = ctypes.c_void_p
 gdi.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
@@ -107,6 +116,10 @@ def _clean(c):
             out[k] = max(MIN_PCT, min(100, int(round(float(c.get(k, out[k]))))))
         except Exception:
             pass
+    try:
+        out["fps"] = max(MIN_FPS, min(MAX_FPS, int(round(float(c.get("fps", out["fps"]))))))
+    except Exception:
+        pass
     for k in ("top_h", "bot_h"):
         try:
             out[k] = max(MIN_H, min(MAX_H, int(round(float(c.get(k, out[k]))))))
@@ -217,7 +230,7 @@ def apply_emulator_alpha(hwnd):
     if not hwnd:
         return
     try:
-        want = int(round(alpha("emu") * 255)) if EMULATOR_ALPHA else 255
+        want = int(round(alpha("emu") * 255)) if EMULATOR_LAYERED else 255
         ex = _GetWL(hwnd, GWL_EXSTYLE)
         layered = bool(ex & WS_EX_LAYERED)
         cur_a, cur_f = ctypes.c_ubyte(255), wt.DWORD(0)
@@ -252,6 +265,19 @@ def apply_emulator_alpha(hwnd):
                 log(f"SetLayeredWindowAttributes refused (error {err}); emulator stays opaque")
     except Exception as e:
         log(f"emulator alpha: {e}", every=60)
+
+
+def z_anchor():
+    """The see-through overlay, when it is up: the host puts the emulator directly UNDER it
+    whenever it re-asserts the emulator's stacking, so the keyboard never pops above its own
+    overlay. None when there is no overlay. Safe to call from any thread."""
+    try:
+        c = CONTROLLER
+        if c and c.see is not None and c.see.alive() and u32.IsWindowVisible(ctypes.c_void_p(c.see.host)):
+            return c.see.host
+    except Exception:
+        pass
+    return None
 
 
 def set_tk_alpha(win, a, cache):
@@ -516,7 +542,46 @@ class _Controller:
         self.top = _Overlay(self, "top")
         self.bottom = _Overlay(self, "bottom")
         self.shown = None
+        self.see = seethrough.SeeThrough(self._exclude) if (seethrough and SEE_THROUGH) else None
         root.after(200, self.sync)
+        root.after(300, self._refresh_see)
+
+    # -- see-through keyboard (seethrough.py) --
+    def _exclude(self):
+        """Windows of ours that sit above the keyboard: they must not end up in the copy."""
+        wins = [self.hwnd, self.top.hwnd, self.bottom.hwnd]
+        try:
+            wins += list(API["extra_windows"]())
+        except Exception:
+            pass
+        return [w for w in wins if w]
+
+    def _follow_see(self, wr):
+        """Keep the overlay on the keyboard: made when the keyboard is part transparent,
+        gone (and free) when it is solid or hidden."""
+        if self.see is None:
+            return
+        v = alpha("emu")
+        if v >= 0.995 or not self.hwnd:
+            self.see.destroy()
+            self.see.failed, self.see.reason = False, ""
+            return
+        self.see.show(self.hwnd, wr, v)
+
+    def _refresh_see(self):
+        """Redraw the copy at the chosen rate (the overlay itself never repaints on its own).
+        The next one is scheduled from the start of this one, so the redraw's own time does
+        not pull the real rate below the setting."""
+        t0 = time.time()
+        up = False
+        try:
+            up = self.see is not None and self.see.alive()
+            if up:
+                self.see.refresh()
+        except Exception as e:
+            log(f"see-through refresh: {e}", every=30)
+        interval = 1.0 / LOOK.get()["fps"] if up else 0.25      # nothing to redraw: barely wake
+        self.root.after(max(1, int((interval - (time.time() - t0)) * 1000)), self._refresh_see)
 
     def emu(self):
         now = time.time()
@@ -528,6 +593,7 @@ class _Controller:
     def place_bars(self, wr, scale):
         self.top.place(wr, scale)
         self.bottom.place(wr, scale)
+        self._follow_see(wr)
 
     def sync(self):
         visible = False
@@ -545,6 +611,8 @@ class _Controller:
             elif self.shown is not False:
                 self.top.hide()
                 self.bottom.hide()
+                if self.see is not None:
+                    self.see.destroy()
                 self.shown = False
         except Exception as e:
             log(f"sync error: {e}", every=30)
@@ -741,17 +809,27 @@ class LookWindow:
 
         self._label(f, "Transparency", self.font_b, fg=WIN_GREY).pack(fill="x", pady=(self.px(14), 0))
         pct = lambda v: f"{v}%"
-        whole = ("Whole window (keyboard, extra keys, bars)" if EMULATOR_ALPHA
+        whole = ("Whole window (keyboard, extra keys, bars)" if SEE_THROUGH
                  else "Whole window (bars and extra keys)")
         self._slider_row(f, "all", whole, MIN_PCT, 100, pct)
         self._slider_row(f, "bars", "Bars only", MIN_PCT, 100, pct)
-        if EMULATOR_ALPHA:
+        if SEE_THROUGH:
             self._slider_row(f, "emu", "Keyboard only", MIN_PCT, 100, pct)
         keys_row = self._slider_row(f, "keys", "Extra keys only", MIN_PCT, 100, pct)
+        if SEE_THROUGH:
+            self._slider_row(f, "fps", "See-through refresh rate", MIN_FPS, MAX_FPS,
+                             lambda v: f"{v} fps")
+            self.fps_note = self._label(
+                f, "The keyboard can't really be transparent, so GboardIME copies what's behind "
+                   "it and lays it over the keys. Higher refresh looks smoother but uses more CPU "
+                   "and GPU, since it redraws that copy more often.", self.font_small,
+                fg=WIN_GREY, wraplength=self.px(470))
+            self.fps_note.pack(fill="x", pady=(self.px(4), 0))
+            keys_row = self.fps_note
         self.emu_note = self._label(f, "", self.font_small, fg=AMBER, wraplength=self.px(470))
         self.emu_after = keys_row
         rule = (f"Each part shows at whole window x its own value, never below {MIN_PCT}%."
-                if EMULATOR_ALPHA else
+                if SEE_THROUGH else
                 f"Each part shows at whole window x its own value, never below {MIN_PCT}%. "
                 "The keyboard itself always stays solid.")
         self.rule_note = self._label(f, rule, self.font_small, fg=WIN_GREY,
@@ -799,13 +877,15 @@ class LookWindow:
 
     def _refresh_emu(self):
         """Say so in the window if Windows refused to make the keyboard transparent."""
-        if not self.alive() or not EMULATOR_ALPHA:
+        if not self.alive() or not SEE_THROUGH:
             return
-        ok = emulator_alpha_ok()
+        see = self.ctl.see
+        bad = see is not None and see.failed
         self._note(self.emu_note, self.emu_after, (
-            "Windows would not make the keyboard window transparent, so it stays solid. "
-            "The other sliders still work." if ok is False else ""))
-        self.sliders["emu"].set_enabled(ok is not False)
+            f"See-through is not available here ({see.reason}), so the keyboard stays solid. "
+            "The other sliders still work." if bad else ""))
+        self.sliders["emu"].set_enabled(not bad)
+        self.sliders["fps"].set_enabled(not bad and alpha("emu") < 0.995)
 
     def _note(self, label, after, text):
         """Show a message line right after 'after', or take it out of the layout when empty
@@ -825,7 +905,7 @@ class LookWindow:
         self._show_value(key, v)
         update(**{key: v})
         self._flush_soon(delay=600)
-        if EMULATOR_ALPHA and key in ("all", "emu"):
+        if SEE_THROUGH and key in ("all", "emu"):
             self.win.after(450, self._refresh_emu)     # by then the keyboard window has answered
 
     def _on_style(self, key, st):
@@ -897,3 +977,5 @@ def init(api):
     """Called once at host start-up with the host's helpers."""
     API.update(api)
     LOOK.load()
+    if seethrough is not None:
+        seethrough.API["log"] = API.get("log", lambda m: None)

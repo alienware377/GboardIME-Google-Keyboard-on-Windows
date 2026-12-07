@@ -1651,7 +1651,7 @@ class _Manager:
         if _repin.is_set():
             _repin.clear()
             if need_repin:
-                a = z_anchor()
+                a = API.get("emu_anchor", lambda: None)() or z_anchor()    # see-through overlay first
                 u32.SetWindowPos(ctypes.c_void_p(h), ctypes.c_void_p(a) if a else HWND_TOPMOST,
                                  0, 0, 0, 0, SWP)
 
