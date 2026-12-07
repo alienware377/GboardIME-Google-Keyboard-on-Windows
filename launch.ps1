@@ -167,6 +167,10 @@ if ($gmsAny -and -not $gmsHere) {
     Log "Google Play services set to disabled (stops Gboard's retry loop)."
 }
 
+# 3d. The guest streams all of logcat into the emulator console (/dev/hvc1), which
+# nothing reads. Stop it; init starts it again on every boot. Fails quietly without su.
+& $ADB -s $serial shell "su 0 setprop ctl.stop goldfish-logcat" 2>$null | Out-Null
+
 # 4. Kill any existing Windows host so we start clean -------------------------
 Get-CimInstance Win32_Process -Filter "Name='python.exe'"  | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*gboard_host*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
