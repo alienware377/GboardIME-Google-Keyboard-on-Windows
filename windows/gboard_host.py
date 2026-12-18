@@ -406,15 +406,48 @@ def _is_emulator_window(hwnd: int) -> bool:
     t = buf.value.lower()
     return any(k in t for k in ("emulator", "pixel_6", "avd", "android emulator"))
 
+# Clicking the tray icon makes the taskbar (or the tray overflow flyout) the
+# foreground window for a moment. Those, and our own windows (tray menu, settings,
+# bars), are never where typing should go, so they must not replace the remembered
+# text box.
+_NOT_A_TARGET_CLASSES = {
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+    "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
+    "Windows.UI.Core.CoreWindow", "#32768",
+}
+
+def _is_target_candidate(hwnd):
+    if not hwnd or _is_emulator_window(hwnd):
+        return False
+    pid = ctypes.wintypes.DWORD(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return False
+    cls = ctypes.create_unicode_buffer(128)
+    ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(hwnd), cls, 128)
+    return cls.value not in _NOT_A_TARGET_CLASSES
+
 def _target_tracker():
-    """Background thread: update _target_hwnd to the last non-emulator fg window."""
+    """Background thread: update _target_hwnd to the last window typing should go to."""
     global _target_hwnd
     while True:
         hwnd = ctypes.windll.user32.GetForegroundWindow()
-        if hwnd and not _is_emulator_window(hwnd):
+        if _is_target_candidate(hwnd):
             with _target_lock:
                 _target_hwnd = hwnd
         time.sleep(0.15)
+
+def _refocus_target_soon():
+    """After a tray click, hand the foreground back to the window that had it before,
+    so its text box keeps the caret. Windows restores that window's own focused
+    control along with it. Delayed a little: the taskbar is still finishing the click."""
+    def work():
+        time.sleep(0.2)
+        with _target_lock:
+            target = _target_hwnd
+        if target and ctypes.windll.user32.IsWindow(target):
+            _force_foreground(target)
+    threading.Thread(target=work, daemon=True).start()
 
 def _emu_z():
     """Where the emulator goes when its 'always on top' is re-asserted: straight under
@@ -1376,7 +1409,7 @@ def show_emulator(manual=False):
     # Snapshot the current target BEFORE showing the emulator so we don't
     # accidentally overwrite it with the emulator hwnd.
     cur_fg = ctypes.windll.user32.GetForegroundWindow()
-    if cur_fg and not _is_emulator_window(cur_fg):
+    if _is_target_candidate(cur_fg):
         with _target_lock:
             _target_hwnd = cur_fg
     # Apply touch-keyboard styles so taps never steal focus, then show without
@@ -2795,10 +2828,15 @@ def _leave_via_script(icon, name):
     threading.Thread(target=_backstop, daemon=True).start()
 
 def run_tray():
-    def on_toggle(icon, item):  toggle_emulator()
+    # A tray click takes the foreground away from the text box being typed in; give it
+    # back so typing (and the caret) carries on there.
+    def on_toggle(icon, item):
+        toggle_emulator()
+        _refocus_target_soon()
     # Docking is also how you UNDO a manual drag: it forgets the remembered position,
     # so the keyboard returns to the corner now and on every future start.
-    def on_dock(icon, item):    _clear_manual_pos(); _dock_emulator_bottom()
+    def on_dock(icon, item):
+        _clear_manual_pos(); _dock_emulator_bottom(); _refocus_target_soon()
     def on_look(icon, item):
         if look is not None:
             look.open_window()
